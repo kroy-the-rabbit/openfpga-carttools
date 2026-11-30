@@ -490,7 +490,7 @@ wire restore_authorized;
 wire [1:0] restore_hold_progress;
 reg restore_probe_pending, restore_engine_start;
 wire flash_busy, flash_req, flash_wr;
-wire flash_io_start, flash_io_active;
+wire flash_io_start, flash_io_active, flash_io_long, flash_long;
 wire flash_alt, flash_p31_enable, flash_used_p31;
 wire gb_p31_out, gb_p31_oe;
 wire [1:0] flash_want_mode;
@@ -2076,7 +2076,8 @@ synch_3 s_restore_failed (restore_io_failed_74a, restore_io_failed_sys, clk_sys)
 assign restore_io_done_sys = restore_io_result_s != restore_io_result_seen;
 wire restore_input_we;
 wire [1:0] restore_input_kind;
-wire [12:0] restore_input_index, restore_backup_addr;
+wire [13:0] restore_input_index;
+wire [12:0] restore_backup_addr;
 wire [31:0] restore_input_data, restore_backup_data;
 // Latched in clk_sys before the request toggle crosses, constant until the
 // next preflight, so the file service reads it as a static value.
@@ -2084,7 +2085,8 @@ wire [15:0] restore_save_bytes;
 restore_file_io restore_files (
     .clk(clk_74a), .reset(~pll_core_locked_s),
     .start(restore_io_request_s != restore_io_request_seen), .op(restore_io_op_74a),
-    .save_bytes(flash_io_active ? 16'd32768 : restore_save_bytes),
+    .save_bytes(flash_io_active ? (flash_io_long ? 17'd65536 : 17'd32768)
+                                : {1'b0, restore_save_bytes}),
     .busy(restore_io_busy), .done(restore_io_done_74a), .failed(restore_io_failed_74a),
     .err(restore_io_err), .poisoned(restore_poisoned), .backup_index(restore_backup_index),
     .debug_status(restore_io_debug),
@@ -2127,7 +2129,7 @@ restore_engine #(.WRITE_ENABLED(RESTORE_WRITE_ENABLED)) restore (
     .io_start(restore_io_start_sys), .io_op(restore_io_op_sys),
     .io_done(restore_io_done_sys), .io_failed(restore_io_failed_sys),
     .input_we(restore_input_we), .input_kind(restore_input_kind),
-    .input_index(restore_input_index), .input_data(restore_input_data),
+    .input_index(restore_input_index[12:0]), .input_data(restore_input_data),
     .backup_addr(restore_backup_addr), .backup_data(restore_backup_data),
     .bus_req(restore_req), .bus_wr(restore_wr), .bus_addr(restore_addr),
     .bus_wdata(restore_wdata), .bus_rdata(gb_bus_rdata),
@@ -2196,6 +2198,7 @@ flash_gb flash (
     .file_crc(flash_file_crc), .read_crc(flash_read_crc), .err(flash_err),
     .mis_count(flash_mis_count), .mis_addr(flash_mis_addr),
     .io_start(flash_io_start), .io_active(flash_io_active),
+    .io_long(flash_io_long), .image_long(flash_long),
     .io_done(restore_io_done_sys), .io_failed(restore_io_failed_sys),
     .input_we(restore_input_we), .input_kind(restore_input_kind),
     .input_index(restore_input_index), .input_data(restore_input_data),
@@ -2269,6 +2272,7 @@ ui_screen screen (
 
     .flash_view     ( flash_view ),
     .flash_wphase   ( flash_wphase ),
+    .flash_long     ( flash_long ),
     .flash_file_crc ( flash_file_crc ),
     .flash_read_crc ( flash_read_crc ),
     .flash_err      ( flash_err ),
