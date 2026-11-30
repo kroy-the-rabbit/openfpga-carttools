@@ -1,21 +1,25 @@
 # GB flash cartridge programming
 
 Experimental. CartTools writes a 32 or 64 KiB ROM image to a Ferrante Crafts
-Game Boy flash cartridge, labelled 64 KB. Three 32 KiB writes to one cartridge
-on build 5D6E, each over the last, each read back equal and booted:
+Game Boy flash cartridge, labelled 64 KB. Verified writes, each read back equal
+and booted:
 
-| Image | CRC32 |
-|---|---|
-| Tetris (World) (Rev 1) | `46DF91AD` |
-| Homebrew, ROM only, title `WICK` | `37758195` |
-| The same, a later build | `FEEC30C4` |
+| Image | Bytes | CRC32 | Build |
+|---|---:|---|---|
+| Tetris (World) (Rev 1) | 32,768 | `46DF91AD` | 5D6E |
+| Homebrew, ROM only, title `WICK` | 32,768 | `37758195` | 5D6E |
+| The same, a later build | 32,768 | `FEEC30C4` | 5D6E |
+| Homebrew bank probe, MBC5 header, title `CART PROBE` | 65,536 | `BE412A61` | 01E3 |
+
+The three 32 KiB writes were to one cartridge, each over the last. The probe
+read its own tag from each of the four 16 KiB banks.
 
 | | |
 |---|---|
 | Flash | SST39SF010A, ID `BF B5` |
 | Write enable | Connector pin 31, not /WR |
-| Image | Exactly 32,768 or 65,536 bytes. 65,536 is untested |
-| Banking | Register at `2000`, two bits, selects the 16 KiB bank at `4000` |
+| Image | Exactly 32,768 or 65,536 bytes |
+| Banking | Register at `2000`, two bits, selects the 16 KiB bank at `4000`. 0 selects bank 1 |
 | Other flash IDs | Refused |
 
 **Pin 31.** On a Game Boy this pin is the cartridge audio input, and the Pocket

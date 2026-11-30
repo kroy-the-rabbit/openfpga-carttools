@@ -39,6 +39,11 @@ identified as `TETRIS`, ROM-only, 32 KiB, checksum good. It no longer holds
 the test ROM above. Two builds of a homebrew ROM titled `WICK`, CRC32
 `37758195` and `FEEC30C4`, were written the same way and ran in the GB core.
 
+On build `01E3` a 64 KiB homebrew bank probe, MBC5 type `19`, CRC32 `BE412A61`,
+was written to a Ferrante Crafts cartridge; all 65,536 bytes read back equal
+and the probe read its own tag from banks 0 to 3. The flash holds 64 KiB
+behind a two-bit bank register at `2000`.
+
 ## Builds `9302` and `7D63`, 2026-09-19 and 2026-09-20
 
 The dump directory of the Pocket card as read on 2026-09-20. Every ROM below
