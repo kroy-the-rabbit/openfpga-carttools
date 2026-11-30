@@ -17,7 +17,8 @@ Read the restore guide before preparing an input:
 https://github.com/kroy-the-rabbit/openfpga-carttools/blob/main/docs/SAVE-RESTORE.md
 
 GB flash cartridge programming is experimental. It erases and writes a
-Ferrante Crafts flash cartridge (SST39SF010A) with a 32 KiB image and drives
-cartridge connector pin 31, the Game Boy audio input, as a digital output.
+Ferrante Crafts flash cartridge (SST39SF010A) with a 32 or 64 KiB image and
+drives cartridge connector pin 31, the Game Boy audio input, as a digital
+output.
 Read the guide first:
 https://github.com/kroy-the-rabbit/openfpga-carttools/blob/main/docs/FLASH.md

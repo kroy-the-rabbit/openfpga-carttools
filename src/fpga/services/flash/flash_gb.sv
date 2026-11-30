@@ -2,7 +2,7 @@
 `default_nettype none
 
 // SST39SF-family flash on a GB cartridge: software ID probe, and chip erase,
-// byte program and read-back verify of a 32 KiB image.
+// byte program and read-back verify of a 32 or 64 KiB image.
 //
 // Command sequences from the SST39SF010A/020A/040 datasheet:
 //   ID entry      5555:AA 2AAA:55 5555:90, read 0000 and 0001
@@ -13,9 +13,11 @@
 // fc_DMG_FerranteCrafts_32KB_2.txt and fc_DMG_FerranteCrafts_64KB.txt.
 //
 // The ID probe strobes WE# on /WR, or on connector pin 31 when use_p31 is set.
-// Erase and program always strobe pin 31 and refuse any ID but BF B5. ROM
-// bank 1 is selected throughout, so cartridge address equals flash address
-// for 0000-7FFF. A write, once started, is only stopped by loss of slot power.
+// Erase and program always strobe pin 31 and refuse any ID but BF B5. The
+// cartridge's bank register at 2000 drives flash A14 and A15 for 4000-7FFF.
+// Commands go out with bank 1 selected, as FlashGBX does for the 64 KB board;
+// the data write follows with the byte's own bank. A write, once started, is
+// only stopped by loss of slot power.
 //
 // view: 0 none, 1 ID running, 2 ID complete, 3 ID failed, 4 loading the
 // image, 5 image loaded, 6 load failed, 7 writing, 8 verified, 9 failed.
@@ -61,11 +63,13 @@ module flash_gb #(
     // Image staging through restore_file_io, operation 1.
     output reg         io_start,
     output reg         io_active,
+    output wire        io_long,      // request 65536 bytes, else 32768
+    output reg         image_long,   // the staged image is 64 KiB
     input  wire        io_done,
     input  wire        io_failed,
     input  wire        input_we,
     input  wire [1:0]  input_kind,
-    input  wire [12:0] input_index,
+    input  wire [13:0] input_index,
     input  wire [31:0] input_data,
 
     output reg         bus_req,
@@ -134,7 +138,8 @@ localparam [4:0] S_IDLE = 5'd0, S_IOPRE = 5'd1, S_IO = 5'd2, S_CRC = 5'd3,
     S_WAKE = 5'd4, S_SCRIPT = 5'd5, S_ARM = 5'd6, S_REQ = 5'd7, S_WAIT = 5'd8,
     S_SDONE = 5'd9, S_IDCHK = 5'd10, S_EWAIT = 5'd11, S_BLANK = 5'd12,
     S_BLANKD = 5'd13, S_PFETCH = 5'd14, S_PDONE = 5'd15, S_PWAIT = 5'd16,
-    S_VFETCH = 5'd17, S_VDONE = 5'd18, S_VEND = 5'd19, S_DRAIN = 5'd20;
+    S_VFETCH = 5'd17, S_VDONE = 5'd18, S_VEND = 5'd19, S_DRAIN = 5'd20,
+    S_PPRE = 5'd21, S_PBANK = 5'd22, S_BLANKR = 5'd23, S_VREAD = 5'd24;
 
 reg [4:0]  state, ret;
 reg [4:0]  pc;
@@ -143,7 +148,8 @@ reg        mode_owned;
 reg        op_write;
 reg        fail_l;
 reg        file_ok;
-reg [15:0] offset;
+reg [16:0] offset;
+reg        try_long;
 reg [1:0]  mw;
 reg [31:0] crc;
 reg [1:0]  t_kind;
@@ -152,10 +158,11 @@ reg [7:0]  t_data;
 reg [7:0]  rd_q;
 
 assign want_mode = mode_owned ? 2'b10 : 2'b00;
+assign io_long = try_long;
 
 // The staged image. Written from the file service's clock only while a load
 // is in progress.
-reg [31:0] staged [0:8191];
+reg [31:0] staged [0:16383];
 reg [2:0]  load_sync;
 always @(posedge clk_io) begin
     if (reset) load_sync <= 3'd0;
@@ -168,12 +175,15 @@ end
 reg [31:0] stage_q;
 reg [7:0]  byte_r;
 always @(posedge clk) begin
-    stage_q <= staged[offset[14:2]];
+    stage_q <= staged[offset[15:2]];
     byte_r  <= stage_q >> (8 * offset[1:0]);
 end
 
 wire [25:0] cur = script(pc);
-wire last_byte = offset[14:0] == 15'h7FFF;
+wire last_byte = offset[15:0] == (image_long ? 16'hFFFF : 16'h7FFF);
+wire [7:0]  cur_bank = offset[15:14] == 2'd0 ? 8'd1 : {6'd0, offset[15:14]};
+wire [15:0] cur_addr = {1'b0, |offset[15:14], offset[13:0]};
+wire bank_edge = offset[13:0] == 14'd0;
 
 task fail(input [2:0] code);
     begin
@@ -198,12 +208,12 @@ task next_program;
     begin
         mw <= 2'd0;
         if (last_byte) begin
-            offset <= 16'd0;
+            offset <= 17'd0;
             crc    <= 32'hFFFFFFFF;
             wphase <= 2'd2;
             state  <= S_VFETCH;
         end else begin
-            offset <= offset + 16'd1;
+            offset <= offset + 17'd1;
             state  <= S_PFETCH;
         end
     end
@@ -222,7 +232,9 @@ always @(posedge clk) begin
         op_write   <= 1'b0;
         fail_l     <= 1'b0;
         file_ok    <= 1'b0;
-        offset     <= 16'd0;
+        offset     <= 17'd0;
+        try_long   <= 1'b0;
+        image_long <= 1'b0;
         mw         <= 2'd0;
         crc        <= 32'hFFFFFFFF;
         t_kind     <= K_READ;
@@ -270,6 +282,7 @@ always @(posedge clk) begin
                     err       <= 3'd0;
                     file_ok   <= 1'b0;
                     io_active <= 1'b1;
+                    try_long  <= 1'b1;
                     timer     <= 28'd8;
                     view      <= 4'd4;
                     state     <= S_IOPRE;
@@ -304,14 +317,21 @@ always @(posedge clk) begin
 
             S_IO: begin
                 if (io_done) begin
-                    io_active <= 1'b0;
-                    if (io_failed) begin
+                    if (io_failed && try_long) begin
+                        // Not a 64 KiB file. Ask again for 32 KiB.
+                        try_long <= 1'b0;
+                        timer    <= 28'd8;
+                        state    <= S_IOPRE;
+                    end else if (io_failed) begin
+                        io_active <= 1'b0;
                         err   <= 3'd1;
                         busy  <= 1'b0;
                         view  <= 4'd6;
                         state <= S_IDLE;
                     end else begin
-                        offset <= 16'd0;
+                        io_active  <= 1'b0;
+                        image_long <= try_long;
+                        offset <= 17'd0;
                         mw     <= 2'd0;
                         crc    <= 32'hFFFFFFFF;
                         state  <= S_CRC;
@@ -320,7 +340,7 @@ always @(posedge clk) begin
             end
 
             S_CRC: begin
-                if (offset == 16'd32768) begin
+                if (offset == (image_long ? 17'h10000 : 17'h08000)) begin
                     file_crc <= ~crc;
                     file_ok  <= 1'b1;
                     busy     <= 1'b0;
@@ -331,7 +351,7 @@ always @(posedge clk) begin
                 end else begin
                     mw     <= 2'd0;
                     crc    <= crc_byte(crc, byte_r);
-                    offset <= offset + 16'd1;
+                    offset <= offset + 17'd1;
                 end
             end
 
@@ -396,7 +416,7 @@ always @(posedge clk) begin
                         timer <= ERASE_CYCLES;
                         state <= S_EWAIT;
                     end
-                    5'd29: go(K_FLASH, {1'b0, offset[14:0]}, byte_r, S_PDONE);
+                    5'd29: go(K_MAPPER, 16'h2000, cur_bank, S_PBANK);
                     default: begin
                         pc    <= pc + 5'd1;
                         state <= S_SCRIPT;
@@ -416,24 +436,29 @@ always @(posedge clk) begin
                 if (!cart_powered) fail(3'd4);
                 else if (timer != 28'd0) timer <= timer - 28'd1;
                 else begin
-                    offset <= 16'd0;
+                    offset <= 17'd0;
                     state  <= S_BLANK;
                 end
             end
 
-            S_BLANK: go(K_READ, {1'b0, offset[14:0]}, 8'h00, S_BLANKD);
+            S_BLANK: begin
+                if (bank_edge) go(K_MAPPER, 16'h2000, cur_bank, S_BLANKR);
+                else           go(K_READ, cur_addr, 8'h00, S_BLANKD);
+            end
+
+            S_BLANKR: go(K_READ, cur_addr, 8'h00, S_BLANKD);
 
             S_BLANKD: begin
                 if (rd_q != 8'hFF) begin
-                    mis_addr <= offset;
+                    mis_addr <= offset[15:0];
                     fail(3'd3);
                 end else if (last_byte) begin
-                    offset <= 16'd0;
+                    offset <= 17'd0;
                     mw     <= 2'd0;
                     wphase <= 2'd1;
                     state  <= S_PFETCH;
                 end else begin
-                    offset <= offset + 16'd1;
+                    offset <= offset + 17'd1;
                     state  <= S_BLANK;
                 end
             end
@@ -441,11 +466,15 @@ always @(posedge clk) begin
             S_PFETCH: begin
                 if (mw != 2'd3) mw <= mw + 2'd1;
                 else if (byte_r == 8'hFF) next_program();
-                else begin
-                    pc    <= 5'd27;
-                    state <= S_SCRIPT;
-                end
+                else go(K_MAPPER, 16'h2000, 8'h01, S_PPRE);
             end
+
+            S_PPRE: begin
+                pc    <= 5'd27;
+                state <= S_SCRIPT;
+            end
+
+            S_PBANK: go(K_FLASH, cur_addr, byte_r, S_PDONE);
 
             S_PDONE: begin
                 timer <= PROG_CYCLES;
@@ -459,27 +488,33 @@ always @(posedge clk) begin
 
             S_VFETCH: begin
                 if (mw != 2'd3) mw <= mw + 2'd1;
-                else go(K_READ, {1'b0, offset[14:0]}, 8'h00, S_VDONE);
+                else if (bank_edge) go(K_MAPPER, 16'h2000, cur_bank, S_VREAD);
+                else go(K_READ, cur_addr, 8'h00, S_VDONE);
             end
+
+            S_VREAD: go(K_READ, cur_addr, 8'h00, S_VDONE);
 
             S_VDONE: begin
                 crc <= crc_byte(crc, rd_q);
                 if (rd_q != byte_r) begin
-                    if (mis_count == 16'd0) mis_addr <= offset;
+                    if (mis_count == 16'd0) mis_addr <= offset[15:0];
                     if (mis_count != 16'hFFFF) mis_count <= mis_count + 16'd1;
                 end
                 mw <= 2'd0;
                 if (last_byte) state <= S_VEND;
                 else begin
-                    offset <= offset + 16'd1;
+                    offset <= offset + 17'd1;
                     state  <= S_VFETCH;
                 end
             end
 
             S_VEND: begin
                 read_crc <= ~crc;
-                if (mis_count != 16'd0) fail(3'd5);
-                else state <= S_DRAIN;
+                if (mis_count != 16'd0) begin
+                    err    <= 3'd5;
+                    fail_l <= 1'b1;
+                end
+                go(K_MAPPER, 16'h2000, 8'h01, S_DRAIN);
             end
 
             // The mode is released only with the bus idle.

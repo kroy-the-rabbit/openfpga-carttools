@@ -96,6 +96,7 @@ module ui_screen #(
     // before the view that shows it.
     input  wire [3:0]   flash_view,
     input  wire [1:0]   flash_wphase,
+    input  wire         flash_long,
     input  wire [31:0]  flash_file_crc,
     input  wire [31:0]  flash_read_crc,
     input  wire [2:0]   flash_err,
@@ -726,12 +727,14 @@ endfunction
 function [LW-1:0] flash_line_16(input [3:0] v);
     case (v)
         4'd2:    flash_line_16 = {"ROM 0000 ", hex16(flash_before), " THEN ", hex16(flash_after), "       "};
-        4'd5:    flash_line_16 = "32 KB FROM RESTORE.SAV        ";
-        4'd6:    flash_line_16 = "NEEDS 32768 BYTE RESTORE.SAV  ";
+        4'd5:    flash_line_16 = flash_long ? "64 KB FROM RESTORE.SAV        " :
+                                              "32 KB FROM RESTORE.SAV        ";
+        4'd6:    flash_line_16 = "NEEDS 32 OR 64 KB RESTORE.SAV ";
         4'd7:    flash_line_16 = flash_wphase == 2'd0 ? "ERASING                       " :
                                  flash_wphase == 2'd1 ? "WRITING                       " :
                                                         "VERIFYING                     ";
-        4'd8:    flash_line_16 = "32768 BYTES READ BACK EQUAL   ";
+        4'd8:    flash_line_16 = flash_long ? "65536 BYTES READ BACK EQUAL   " :
+                                              "32768 BYTES READ BACK EQUAL   ";
         4'd9:    flash_line_16 = {"MISMATCHES ", hex16(flash_mis_count), "  FIRST ",
                                   hex16(flash_mis_addr), "   "};
         default: flash_line_16 = ROW_BLANKR;

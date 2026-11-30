@@ -53,7 +53,7 @@
         "deferload": true,
         "extensions": ["sav"],
         "address": "0xB0000000",
-        "size_maximum": "0x8000",
+        "size_maximum": "0x10000",
         "filename": "RESTORE.sav"
       },
       {
